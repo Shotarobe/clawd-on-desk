@@ -111,6 +111,24 @@ async function _uninstallClaudeHooksNow() {
   const { unregisterHooksAsync } = require("../hooks/install.js");
   await unregisterHooksAsync();
 }
+function _installAgentWatcher() {
+  const { installWatcher } = require("../hooks/watcher-install.js");
+  const scriptPath = require("path").resolve(__dirname, "..", "hooks", "process-watcher.sh");
+  installWatcher(scriptPath, app.isPackaged
+    ? {
+        isPackaged: true,
+        appPath: path.resolve(app.getAppPath(), "..", "..", ".."),
+      }
+    : {
+        isPackaged: false,
+        electronExecPath: process.execPath,
+        projectDir: path.resolve(__dirname, ".."),
+      });
+}
+function _uninstallAgentWatcher() {
+  const { uninstallWatcher } = require("../hooks/watcher-install.js");
+  uninstallWatcher();
+}
 
 // Cross-platform "open at login" writer used by both the openAtLogin effect
 // and the startup hydration helper. Throws on failure so the action layer can
@@ -179,6 +197,8 @@ const _settingsController = createSettingsController({
   injectedDeps: {
     installAutoStart: _installAutoStartHook,
     uninstallAutoStart: _uninstallAutoStartHook,
+    installWatcher: _installAgentWatcher,
+    uninstallWatcher: _uninstallAgentWatcher,
     syncClaudeHooksNow: () => {
       const { registerHooksAsync } = require("../hooks/install.js");
       return registerHooksAsync({ silent: true, autoStart: autoStartWithClaude, port: getHookServerPort() });
@@ -576,6 +596,8 @@ let showTray = _settingsController.get("showTray");
 let showDock = _settingsController.get("showDock");
 let manageClaudeHooksAutomatically = _settingsController.get("manageClaudeHooksAutomatically");
 let autoStartWithClaude = _settingsController.get("autoStartWithClaude");
+let autoStartWatcher = _settingsController.get("autoStartWatcher");
+let quitWithAgents = _settingsController.get("quitWithAgents");
 let openAtLogin = _settingsController.get("openAtLogin");
 let bubbleFollowPet = _settingsController.get("bubbleFollowPet");
 let sessionHudEnabled = _settingsController.get("sessionHudEnabled");
@@ -689,6 +711,59 @@ function resetSoundCooldown() {
 }
 
 function syncHitWin() { return petWindowRuntime.syncHitWin(); }
+
+// ── Auto-quit watcher ──
+// Periodically checks whether any tracked agent process (Claude Code / Codex)
+// is still alive. When none are found, quits the app.
+//
+// Uses a dedicated pgrep exec instead of detectRunningAgentProcesses() to avoid:
+//   1. The _detectInFlight guard (would skip ticks when startup-recovery is running)
+//   2. The sessions.size > 0 guard (Codex sessions have no PID and linger up to
+//      SESSION_STALE_MS = 10 min before stale cleanup removes them)
+const AUTO_QUIT_CHECK_MS = 30000;
+let _autoQuitTimer = null;
+let _autoQuitCheckInFlight = false;
+
+function _checkAgentsRunning(callback) {
+  const { exec } = require("child_process");
+  if (process.platform === "win32") {
+    exec(
+      "wmic process where \"Name='claude.exe' or Name='codex.exe' or (Name='node.exe' and CommandLine like '%claude-code%')\" get ProcessId /format:csv",
+      { timeout: 3000, windowsHide: true },
+      (err, stdout) => callback(!err && /\d+/.test(stdout))
+    );
+  } else {
+    // `pgrep -x` is unreliable on macOS for Electron-style apps where argv[0]
+    // is the full executable path (e.g. /Applications/Claude.app/Contents/MacOS/Claude).
+    // `ps -axo comm` exposes that same path; we anchor the basename via regex.
+    // The `pgrep -f claude-code` fallback covers npm-installed Claude Code
+    // running as `node` (binary is `node`, CLI path lives in argv).
+    exec(
+      "ps -axo comm 2>/dev/null | grep -qE '(^|/)(claude|Claude|codex|Codex)$' || pgrep -f 'claude-code'",
+      { timeout: 3000 },
+      (err) => callback(!err)
+    );
+  }
+}
+
+function startAutoQuitWatcher() {
+  if (_autoQuitTimer) return;
+  _autoQuitTimer = setInterval(() => {
+    if (doNotDisturb || isQuitting || _autoQuitCheckInFlight) return;
+    _autoQuitCheckInFlight = true;
+    _checkAgentsRunning((found) => {
+      _autoQuitCheckInFlight = false;
+      if (!found && !isQuitting) {
+        app.quit();
+      }
+    });
+  }, AUTO_QUIT_CHECK_MS);
+}
+
+function stopAutoQuitWatcher() {
+  if (_autoQuitTimer) { clearInterval(_autoQuitTimer); _autoQuitTimer = null; }
+  _autoQuitCheckInFlight = false;
+}
 
 let mouseOverPet = false;
 let menuOpen = false;
@@ -1093,6 +1168,27 @@ agentRuntime = createAgentRuntimeMain({
 const _serverCtx = {
   get manageClaudeHooksAutomatically() { return manageClaudeHooksAutomatically; },
   get autoStartWithClaude() { return autoStartWithClaude; },
+  // Inject launch metadata so the watcher script can re-launch this instance.
+  // Packaged: appPath = .app bundle path → `open -g -a "$APP_PATH"`
+  // Dev:      electronExecPath (process.execPath IS the Electron binary in Electron context)
+  //           + projectDir → `"$ELECTRON_EXEC" "$PROJECT_DIR"`
+  //           launchd env never sets ELECTRON_RUN_AS_NODE, so Electron starts in GUI mode
+  //           without needing launch.js as an intermediary. Simple and reliable.
+  writeRuntimeConfig: (port) => {
+    const { writeRuntimeConfig: _writeRuntimeConfig } = require("../hooks/server-config");
+    let extra;
+    if (app.isPackaged) {
+      extra = { appPath: path.resolve(app.getAppPath(), "..", "..", "..") };
+    } else {
+      // process.execPath in Electron context = Electron binary path (e.g. .../electron)
+      // This is exactly what we need to spawn — no Node.js intermediary required.
+      extra = {
+        electronExecPath: process.execPath,
+        projectDir: path.resolve(__dirname, ".."),
+      };
+    }
+    _writeRuntimeConfig(port, extra);
+  },
   get doNotDisturb() { return doNotDisturb; },
   shouldDropForDnd: () => _state.shouldDropForDnd ? _state.shouldDropForDnd() : doNotDisturb,
   get hideBubbles() { return getAllBubblesHidden(); },
@@ -1226,6 +1322,8 @@ const SETTINGS_MIRROR_SETTERS = {
   lang: (v) => { lang = v; }, size: (v) => { currentSize = v; }, showTray: (v) => { showTray = v; },
   showDock: (v) => { showDock = v; }, manageClaudeHooksAutomatically: (v) => { manageClaudeHooksAutomatically = v; },
   autoStartWithClaude: (v) => { autoStartWithClaude = v; }, openAtLogin: (v) => { openAtLogin = v; },
+  autoStartWatcher: (v) => { autoStartWatcher = v; },
+  quitWithAgents: (v) => { quitWithAgents = v; if (v) startAutoQuitWatcher(); else stopAutoQuitWatcher(); },
   bubbleFollowPet: (v) => { bubbleFollowPet = v; }, sessionHudEnabled: (v) => { sessionHudEnabled = v; },
   sessionHudShowElapsed: (v) => { sessionHudShowElapsed = v; }, sessionHudCleanupDetached: (v) => { sessionHudCleanupDetached = v; },
   sessionHudAutoHide: (v) => { sessionHudAutoHide = v; }, sessionHudPinned: (v) => { sessionHudPinned = v; },
@@ -1794,10 +1892,26 @@ if (!gotTheLock) {
 
     // Auto-updater: setup event handlers (user triggers check via tray menu)
     setupAutoUpdater();
+
+    // Start auto-quit watcher if the setting is already enabled at launch
+    if (quitWithAgents) startAutoQuitWatcher();
+
+    // Re-install the LaunchAgent every boot so an older plist on disk (e.g.
+    // one missing AbandonProcessGroup) is refreshed to the current format.
+    // The toggle's effect handler only fires on change — without this, users
+    // whose plist was written by a previous version would never get the fix.
+    // installWatcher() is idempotent (unload + load), and the launch-metadata
+    // env vars get refreshed to whatever the current install actually needs.
+    if (autoStartWatcher && process.platform === "darwin") {
+      try { _installAgentWatcher(); } catch (err) {
+        console.warn("Clawd: failed to refresh agent watcher plist:", err && err.message);
+      }
+    }
   });
 
   app.on("before-quit", () => {
     isQuitting = true;
+    stopAutoQuitWatcher();
     flushRuntimeStateToPrefs();
     globalShortcut.unregisterAll();
     void settingsSizePreviewSession.cleanup();

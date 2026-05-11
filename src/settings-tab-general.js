@@ -15,6 +15,8 @@
     "manageClaudeHooksAutomatically",
     "openAtLogin",
     "autoStartWithClaude",
+    "autoStartWatcher",
+    "quitWithAgents",
     "hideBubbles",
     "bubbleFollowPet",
     "permissionBubblesEnabled",
@@ -88,6 +90,7 @@
     ]));
 
     const manageClaudeHooksEnabled = !!(state.snapshot && state.snapshot.manageClaudeHooksAutomatically);
+    const isMac = (navigator.platform || "").startsWith("Mac");
     parent.appendChild(helpers.buildSection(t("sectionStartup"), [
       helpers.buildSwitchRow({
         key: "manageClaudeHooksAutomatically",
@@ -111,6 +114,17 @@
         descKey: "rowStartWithClaudeDesc",
         descExtraKey: manageClaudeHooksEnabled ? null : "rowStartWithClaudeDisabledDesc",
         disabled: !manageClaudeHooksEnabled,
+      }),
+      helpers.buildSwitchRow({
+        key: "autoStartWatcher",
+        labelKey: "rowAutoStartWatcher",
+        descKey: isMac ? "rowAutoStartWatcherDesc" : "rowAutoStartWatcherNotMac",
+        disabled: !isMac,
+      }),
+      helpers.buildSwitchRow({
+        key: "quitWithAgents",
+        labelKey: "rowQuitWithAgents",
+        descKey: "rowQuitWithAgentsDesc",
       }),
     ]));
 

@@ -41,13 +41,25 @@ function readRuntimePort() {
   return config ? config.port : null;
 }
 
-function writeRuntimeConfig(port) {
+function writeRuntimeConfig(port, extra) {
   const safePort = normalizePort(port);
   if (!safePort) return false;
 
   const dir = path.dirname(RUNTIME_CONFIG_PATH);
   const tmpPath = path.join(dir, `.runtime.${process.pid}.${Date.now()}.tmp`);
-  const body = JSON.stringify({ app: CLAWD_SERVER_ID, port: safePort }, null, 2);
+  const payload = { app: CLAWD_SERVER_ID, port: safePort };
+  if (extra && typeof extra === "object") {
+    // Packaged: .app bundle path for `open -g -a`
+    if (typeof extra.appPath === "string" && extra.appPath) payload.appPath = extra.appPath;
+    // Dev mode (preferred): Electron binary + project dir for direct spawn
+    // launchd env never sets ELECTRON_RUN_AS_NODE, so Electron runs in GUI mode directly.
+    if (typeof extra.electronExecPath === "string" && extra.electronExecPath) payload.electronExecPath = extra.electronExecPath;
+    if (typeof extra.projectDir === "string" && extra.projectDir) payload.projectDir = extra.projectDir;
+    // Dev mode (legacy fallback): node binary + launch.js path for node-based spawn
+    if (typeof extra.nodeExecPath === "string" && extra.nodeExecPath) payload.nodeExecPath = extra.nodeExecPath;
+    if (typeof extra.launchScript === "string" && extra.launchScript) payload.launchScript = extra.launchScript;
+  }
+  const body = JSON.stringify(payload, null, 2);
   fs.mkdirSync(dir, { recursive: true });
   try {
     fs.writeFileSync(tmpPath, body, "utf8");

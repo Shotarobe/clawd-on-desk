@@ -8,6 +8,7 @@ const systemActions = require("../src/settings-actions-system");
 
 test("settings system actions expose the command surface", () => {
   assert.deepStrictEqual(Object.keys(systemActions).sort(), [
+    "autoStartWatcher",
     "autoStartWithClaude",
     "createRepairDoctorIssue",
     "installHooks",

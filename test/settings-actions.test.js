@@ -81,7 +81,7 @@ describe("updateRegistry pure-data validators", () => {
       "sessionHudAutoHide", "sessionHudPinned",
       "miniMode", "openAtLoginHydrated", "soundMuted", "bubbleFollowPet",
       "hideBubbles", "permissionBubblesEnabled", "lowPowerIdleMode",
-      "allowEdgePinning", "keepSizeAcrossDisplays",
+      "allowEdgePinning", "keepSizeAcrossDisplays", "quitWithAgents",
     ]) {
       assert.strictEqual(updateRegistry[key](true, deps).status, "ok", `${key}(true)`);
       assert.strictEqual(updateRegistry[key](false, deps).status, "ok", `${key}(false)`);
@@ -114,7 +114,7 @@ describe("updateRegistry pure-data validators", () => {
 
   it("object-form boolean fields validate via entry.validate", () => {
     const deps = { snapshot: baseSnapshot };
-    for (const key of ["autoStartWithClaude", "manageClaudeHooksAutomatically", "openAtLogin"]) {
+    for (const key of ["autoStartWithClaude", "autoStartWatcher", "manageClaudeHooksAutomatically", "openAtLogin"]) {
       const entry = updateRegistry[key];
       assert.strictEqual(typeof entry, "object", `${key} should be object-form`);
       assert.strictEqual(typeof entry.validate, "function", `${key} should expose validate`);
@@ -362,6 +362,38 @@ describe("object-form effects (autoStartWithClaude / manageClaudeHooksAutomatica
     assert.strictEqual(r.status, "error");
     assert.match(r.message, /spawn failed/);
     assert.strictEqual(startCalls, 0);
+  });
+
+  it("autoStartWatcher effect calls installWatcher on true", () => {
+    let installCalls = 0;
+    let uninstallCalls = 0;
+    const deps = {
+      installWatcher: () => installCalls++,
+      uninstallWatcher: () => uninstallCalls++,
+    };
+    const r = updateRegistry.autoStartWatcher.effect(true, deps);
+    assert.strictEqual(r.status, "ok");
+    assert.strictEqual(installCalls, 1);
+    assert.strictEqual(uninstallCalls, 0);
+  });
+
+  it("autoStartWatcher effect calls uninstallWatcher on false", () => {
+    let installCalls = 0;
+    let uninstallCalls = 0;
+    const deps = {
+      installWatcher: () => installCalls++,
+      uninstallWatcher: () => uninstallCalls++,
+    };
+    const r = updateRegistry.autoStartWatcher.effect(false, deps);
+    assert.strictEqual(r.status, "ok");
+    assert.strictEqual(installCalls, 0);
+    assert.strictEqual(uninstallCalls, 1);
+  });
+
+  it("autoStartWatcher effect returns error when deps missing", () => {
+    const r = updateRegistry.autoStartWatcher.effect(true, {});
+    assert.strictEqual(r.status, "error");
+    assert.match(r.message, /requires installWatcher\/uninstallWatcher/);
   });
 
   it("openAtLogin effect calls setOpenAtLogin with the value", () => {

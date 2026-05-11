@@ -93,6 +93,7 @@ const {
   setWideHitboxOverride,
 } = require("./settings-actions-theme-overrides");
 const {
+  autoStartWatcher,
   autoStartWithClaude,
   createRepairDoctorIssue,
   installHooks,
@@ -170,8 +171,10 @@ const updateRegistry = {
   ),
   allowEdgePinning: requireBoolean("allowEdgePinning"),
   keepSizeAcrossDisplays: requireBoolean("keepSizeAcrossDisplays"),
+  quitWithAgents: requireBoolean("quitWithAgents"),
 
   // ── System-backed prefs (object-form: validate + effect pre-commit gate) ──
+  autoStartWatcher,
   autoStartWithClaude,
   manageClaudeHooksAutomatically,
   openAtLogin,

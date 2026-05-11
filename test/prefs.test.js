@@ -46,6 +46,8 @@ describe("prefs.getDefaults", () => {
     assert.strictEqual(d.manageClaudeHooksAutomatically, true);
     assert.strictEqual(d.autoStartWithClaude, false);
     assert.strictEqual(d.lowPowerIdleMode, false);
+    assert.strictEqual(d.autoStartWatcher, false);
+    assert.strictEqual(d.quitWithAgents, false);
     assert.strictEqual(d.allowEdgePinning, false);
     assert.strictEqual(d.keepSizeAcrossDisplays, false);
     assert.strictEqual(d.sessionHudEnabled, true);

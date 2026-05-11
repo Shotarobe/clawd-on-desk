@@ -76,6 +76,31 @@ const manageClaudeHooksAutomatically = {
   },
 };
 
+// autoStartWatcher: installs/removes a macOS LaunchAgent that polls for
+// Claude Code / Codex processes and auto-launches Clawd when found.
+// macOS only — no-op on other platforms (deps methods return early).
+const autoStartWatcher = {
+  validate: requireBoolean("autoStartWatcher"),
+  effect(value, deps) {
+    if (!deps || typeof deps.installWatcher !== "function" || typeof deps.uninstallWatcher !== "function") {
+      return {
+        status: "error",
+        message: "autoStartWatcher effect requires installWatcher/uninstallWatcher deps",
+      };
+    }
+    try {
+      if (value) deps.installWatcher();
+      else deps.uninstallWatcher();
+      return { status: "ok" };
+    } catch (err) {
+      return {
+        status: "error",
+        message: `autoStartWatcher: ${err && err.message}`,
+      };
+    }
+  },
+};
+
 // openAtLogin writes the OS login item entry. Truth lives in the OS and the
 // inverse system-to-prefs hydration stays in main.js.
 const openAtLogin = {
@@ -216,6 +241,7 @@ installHooks.lockKey = CLAUDE_HOOKS_LOCK_KEY;
 uninstallHooks.lockKey = CLAUDE_HOOKS_LOCK_KEY;
 
 module.exports = {
+  autoStartWatcher,
   autoStartWithClaude,
   createRepairDoctorIssue,
   installHooks,
