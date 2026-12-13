@@ -1,6 +1,7 @@
 "use strict";
 
 const crypto = require("crypto");
+const fs = require("fs/promises");
 
 // Truncate large string values in objects (recursive) — bubble only needs a preview
 const PREVIEW_MAX = 500;
@@ -148,6 +149,53 @@ function normalizeCodexPermissionToolInput(rawInput, description) {
   };
 }
 
+// PermissionRequest runs before Codex's automatic review. Older Codex hooks
+// omit the reviewer, so read the current turn's metadata from its transcript.
+// Scan backwards to avoid replaying a long conversation on every request.
+async function readCodexApprovalsReviewer(transcriptPath, turnId) {
+  if (typeof transcriptPath !== "string" || !transcriptPath
+      || typeof turnId !== "string" || !turnId) return null;
+  let file;
+  try {
+    file = await fs.open(transcriptPath, "r");
+    const stat = await file.stat();
+    if (!stat.isFile()) return null;
+    let offset = stat.size;
+    let partial = Buffer.alloc(0);
+    while (offset > 0) {
+      const size = Math.min(offset, 64 * 1024);
+      offset -= size;
+      const chunk = Buffer.alloc(size);
+      const { bytesRead } = await file.read(chunk, 0, size, offset);
+      const buffer = Buffer.concat([chunk.subarray(0, bytesRead), partial]);
+      const firstNewline = buffer.indexOf(10);
+      if (offset > 0 && firstNewline === -1) {
+        // Tool output records can be huge. Only small metadata records matter.
+        partial = buffer.length <= 1024 * 1024 ? buffer : Buffer.alloc(0);
+        continue;
+      }
+      const content = offset > 0 ? buffer.subarray(firstNewline + 1) : buffer;
+      partial = offset > 0 ? Buffer.from(buffer.subarray(0, firstNewline + 1)) : Buffer.alloc(0);
+      const lines = content.toString("utf8").split("\n");
+      for (let index = lines.length - 1; index >= 0; index--) {
+        if (!lines[index].includes('"turn_context"')) continue;
+        let entry;
+        try { entry = JSON.parse(lines[index]); } catch { continue; }
+        if (entry.type !== "turn_context") continue;
+        const context = entry.payload;
+        // Never reuse another turn's reviewer when the log is stale or rotated.
+        if (!context || context.turn_id !== turnId) return null;
+        return typeof context.approvals_reviewer === "string" ? context.approvals_reviewer : null;
+      }
+    }
+  } catch {
+    // Remote, missing, or unreadable transcripts retain the normal approval UI.
+  } finally {
+    if (file) await file.close().catch(() => {});
+  }
+  return null;
+}
+
 function findPendingPermissionForStateEvent(pendingPermissions, options) {
   const sessionId = typeof options.sessionId === "string" && options.sessionId
     ? options.sessionId
@@ -203,5 +251,6 @@ module.exports = {
   normalizeToolMatchValue,
   buildToolInputFingerprint,
   normalizeCodexPermissionToolInput,
+  readCodexApprovalsReviewer,
   findPendingPermissionForStateEvent,
 };

@@ -1,5 +1,8 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
 
 const {
   truncateDeep,
@@ -9,7 +12,36 @@ const {
   normalizeCodexPermissionToolInput,
   normalizeToolMatchValue,
   buildToolInputFingerprint,
+  readCodexApprovalsReviewer,
 } = require("../src/server-permission-utils");
+
+describe("Codex approval reviewer metadata", () => {
+  it("reads the latest turn across chunks and large tool output", async (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "clawd-reviewer-"));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const transcript = path.join(dir, "rollout.jsonl");
+    const context = (turn, reviewer) => JSON.stringify({
+      type: "turn_context", payload: { turn_id: turn, approvals_reviewer: reviewer },
+    });
+    fs.writeFileSync(transcript, [
+      context("old", "auto_review"),
+      context("current", "user"),
+      JSON.stringify({ type: "response_item", payload: { output: "あ".repeat(600000) } }),
+      '{"incomplete":',
+    ].join("\n"));
+
+    assert.strictEqual(await readCodexApprovalsReviewer(transcript, "current"), "user");
+    assert.strictEqual(await readCodexApprovalsReviewer(transcript, "old"), null);
+    assert.strictEqual(await readCodexApprovalsReviewer(transcript, "missing"), null);
+  });
+
+  it("retains normal approval handling for missing or unreadable metadata", async () => {
+    assert.strictEqual(await readCodexApprovalsReviewer(null, "turn"), null);
+    assert.strictEqual(await readCodexApprovalsReviewer(__filename, null), null);
+    assert.strictEqual(await readCodexApprovalsReviewer(__filename + ".missing", "turn"), null);
+    assert.strictEqual(await readCodexApprovalsReviewer(__dirname, "turn"), null);
+  });
+});
 
 describe("permission input normalization", () => {
   it("truncates deeply nested preview values without mutating the source", () => {

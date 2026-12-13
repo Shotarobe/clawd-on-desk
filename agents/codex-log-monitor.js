@@ -300,6 +300,7 @@ class CodexLogMonitor {
         isSubagent: retired ? retired.isSubagent === true : false,
         agentPid: retired ? retired.agentPid : null,
         pendingApprovalDetail: null,
+        approvalsReviewer: retired ? retired.approvalsReviewer : null,
         // Backfill mode: only a file whose last write predates monitor
         // start (by more than BACKFILL_GRACE_MS) is treated as stale
         // history — we replay it silently to advance offset + pick up
@@ -359,6 +360,20 @@ class CodexLogMonitor {
       obj = JSON.parse(line);
     } catch {
       return; // corrupted line, skip
+    }
+
+    // Reviewer metadata remains relevant when attaching mid-turn, even when
+    // the context itself predates the monitor's replay guard.
+    if (obj.type === "event_msg" && obj.payload?.type === "task_started") {
+      tracked.approvalsReviewer = null;
+    }
+    if (obj.type === "turn_context") {
+      tracked.approvalsReviewer = obj.payload?.approvals_reviewer || null;
+      if (tracked.approvalsReviewer === "auto_review") {
+        if (tracked.approvalTimer) clearTimeout(tracked.approvalTimer);
+        tracked.approvalTimer = null;
+        tracked.pendingApprovalDetail = null;
+      }
     }
 
     // Skip historical events that predate monitor start — prevents replay
@@ -453,7 +468,7 @@ class CodexLogMonitor {
     // Explicit escalated requests (sandbox_permissions/justification) skip the timer.
     if (key === "response_item:function_call") {
       if (tracked.approvalTimer) clearTimeout(tracked.approvalTimer);
-      const cmd = this._extractShellCommand(payload);
+      const cmd = tracked.approvalsReviewer === "auto_review" ? "" : this._extractShellCommand(payload);
       tracked.pendingApprovalDetail = cmd
         ? { command: cmd, rawPayload: payload }
         : null;
@@ -635,6 +650,7 @@ class CodexLogMonitor {
       hadToolUse: tracked.hadToolUse === true,
       isSubagent: tracked.isSubagent === true,
       agentPid: tracked.agentPid || null,
+      approvalsReviewer: tracked.approvalsReviewer || null,
     });
     while (this._retiredTracked.size > MAX_RETIRED_TRACKED_FILES) {
       const oldest = this._retiredTracked.keys().next().value;

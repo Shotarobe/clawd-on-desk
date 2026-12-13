@@ -2,6 +2,9 @@
 
 const assert = require("node:assert");
 const { EventEmitter } = require("node:events");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
 const { describe, it } = require("node:test");
 
 const initServer = require("../src/server");
@@ -109,6 +112,31 @@ function startServer(overrides = {}) {
 }
 
 describe("Codex official /permission path", () => {
+  it("silently defers automatic review without blocking or notifying the user", async (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "clawd-auto-review-"));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const transcript = path.join(dir, "rollout.jsonl");
+    fs.writeFileSync(transcript, JSON.stringify({
+      type: "turn_context",
+      payload: { turn_id: "turn-auto", approvals_reviewer: "auto_review" },
+    }) + "\n");
+    const { handler, pendingPermissions, updates, shown } = startServer();
+    const res = await callPermission(handler, {
+      agent_id: "codex",
+      session_id: "codex:s1",
+      tool_name: "Bash",
+      tool_input: { command: "npm test" },
+      transcript_path: transcript,
+      turn_id: "turn-auto",
+    });
+
+    assert.strictEqual(res.statusCode, 204);
+    assert.strictEqual(res.body, "");
+    assert.strictEqual(pendingPermissions.length, 0);
+    assert.strictEqual(shown.length, 0);
+    assert.deepStrictEqual(updates, []);
+  });
+
   it("returns no-decision on DND instead of denying", async () => {
     const { handler, pendingPermissions } = startServer({ doNotDisturb: true });
 

@@ -544,6 +544,53 @@ describe("CodexLogMonitor", () => {
 
   // ── Approval heuristic tests ──
 
+  it("suppresses automatic-review permission guesses and still reports completion", async () => {
+    const testFile = path.join(dateDir, TEST_FILENAME);
+    fs.writeFileSync(testFile, [
+      JSON.stringify({
+        timestamp: new Date(Date.now() - 60000).toISOString(),
+        type: "turn_context",
+        payload: { turn_id: "auto", approvals_reviewer: "auto_review" },
+      }),
+      JSON.stringify({
+        type: "response_item",
+        payload: { type: "function_call", name: "exec_command", arguments: JSON.stringify({
+          cmd: "npm test", sandbox_permissions: "require_escalated", justification: "Run tests",
+        }) },
+      }),
+      JSON.stringify({ type: "response_item", payload: {
+        type: "function_call", name: "exec_command", arguments: JSON.stringify({ cmd: "git status" }),
+      } }),
+    ].join("\n") + "\n");
+    const states = [];
+    monitor = new CodexLogMonitor(makeConfig(tmpDir), (_, state) => states.push(state));
+    monitor.start();
+    await new Promise((resolve) => setTimeout(resolve, 2200));
+    assert.deepStrictEqual(states, ["working"]);
+
+    fs.appendFileSync(testFile, JSON.stringify({ type: "event_msg", payload: { type: "task_complete" } }) + "\n");
+    monitor._pollFile(testFile, TEST_FILENAME);
+    assert.deepStrictEqual(states, ["working", "attention"]);
+  });
+
+  it("resets automatic review when a later turn needs user approval", () => {
+    const testFile = path.join(dateDir, TEST_FILENAME);
+    fs.writeFileSync(testFile, [
+      JSON.stringify({ type: "turn_context", payload: { approvals_reviewer: "auto_review" } }),
+      JSON.stringify({ type: "event_msg", payload: { type: "task_started" } }),
+      JSON.stringify({ type: "turn_context", payload: { approvals_reviewer: "user" } }),
+      JSON.stringify({ type: "response_item", payload: {
+        type: "function_call", name: "exec_command", arguments: JSON.stringify({
+          cmd: "npm test", sandbox_permissions: "require_escalated",
+        }),
+      } }),
+    ].join("\n") + "\n");
+    const states = [];
+    monitor = new CodexLogMonitor(makeConfig(tmpDir), (_, state) => states.push(state));
+    monitor.start();
+    assert.deepStrictEqual(states, ["thinking", "codex-permission"]);
+  });
+
   it("should emit codex-permission after 2s timeout when no exec_command_end arrives", (_, done) => {
     const testFile = path.join(dateDir, TEST_FILENAME);
     // function_call with shell_command but no exec_command_end following

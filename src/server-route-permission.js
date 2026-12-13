@@ -11,6 +11,7 @@ const {
   normalizeElicitationToolInput,
   normalizeHookToolUseId,
   normalizeCodexPermissionToolInput,
+  readCodexApprovalsReviewer,
   buildToolInputFingerprint,
 } = require("./server-permission-utils");
 
@@ -90,7 +91,7 @@ function handlePermissionPost(req, res, options) {
     if (bodySize > MAX_PERMISSION_BODY_BYTES) { tooLarge = true; return; }
     body += chunk;
   });
-  req.on("end", () => {
+  req.on("end", async () => {
     if (tooLarge) {
       ctx.permLog("SKIPPED: permission payload too large");
       ctx.sendPermissionResponse(res, "deny", "Permission request too large for Clawd bubble; answer in terminal");
@@ -239,6 +240,9 @@ function handlePermissionPost(req, res, options) {
           ? data.tool_input_fingerprint
           : buildToolInputFingerprint(rawInput);
 
+        const reviewer = await readCodexApprovalsReviewer(data.transcript_path, data.turn_id);
+        if (res.destroyed || res.writableEnded) return;
+
         if (ctx.doNotDisturb) {
           recordRequestHookEvent.droppedByDnd();
           ctx.permLog(`codex DND -> no decision, native prompt fallback (tool=${toolName})`);
@@ -249,6 +253,13 @@ function handlePermissionPost(req, res, options) {
         if (typeof ctx.isAgentEnabled === "function" && !ctx.isAgentEnabled("codex")) {
           recordRequestHookEvent.droppedByDisabled();
           ctx.permLog(`codex disabled -> no decision, native prompt fallback (tool=${toolName})`);
+          sendCodexPermissionNoDecision(res);
+          return;
+        }
+
+        if (reviewer === "auto_review") {
+          ctx.permLog(`codex automatic review -> no decision, no bubble (tool=${toolName})`);
+          recordRequestHookEvent.accepted();
           sendCodexPermissionNoDecision(res);
           return;
         }
