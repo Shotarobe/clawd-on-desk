@@ -264,6 +264,16 @@ function handlePermissionPost(req, res, options) {
           return;
         }
 
+        // Ephemeral Codex threads (transcript_path: null) are background
+        // helpers with no conversation for the user to answer in, and their
+        // reviewer cannot be read. Leave the decision to Codex itself.
+        if (data.transcript_unavailable === true) {
+          ctx.permLog(`codex ephemeral session -> no decision, no bubble (tool=${toolName} session=${sessionId})`);
+          recordRequestHookEvent.accepted();
+          sendCodexPermissionNoDecision(res);
+          return;
+        }
+
         if (!shouldInterceptCodexPermission(ctx)) {
           ctx.updateSession(sessionId, "notification", "PermissionRequest", {
             agentId: "codex",

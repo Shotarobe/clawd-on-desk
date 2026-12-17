@@ -279,6 +279,36 @@ describe("Codex official hook", () => {
     assert.strictEqual(body.permission_mode, "default");
     assert.strictEqual(body.source_pid, 123);
     assert.strictEqual(Object.prototype.hasOwnProperty.call(body, "codex_session_role"), false);
+    assert.strictEqual(Object.prototype.hasOwnProperty.call(body, "transcript_unavailable"), false);
+  });
+
+  it("marks PermissionRequest payloads from ephemeral threads (transcript_path: null)", () => {
+    const body = buildPermissionBody({
+      hook_event_name: "PermissionRequest",
+      session_id: "ephemeral-thread",
+      cwd: "/repo",
+      turn_id: "turn-1",
+      permission_mode: "default",
+      transcript_path: null,
+      model: "gpt-5.2-codex",
+      tool_name: "mcp__codex_apps__llm_history__search",
+      tool_input: { query: "x" },
+    }, mockResolve);
+
+    assert.strictEqual(body.session_id, "codex:ephemeral-thread");
+    assert.strictEqual(body.transcript_unavailable, true);
+    assert.strictEqual(Object.prototype.hasOwnProperty.call(body, "transcript_path"), false);
+  });
+
+  it("does not mark PermissionRequest payloads that merely omit transcript_path", () => {
+    const body = buildPermissionBody({
+      hook_event_name: "PermissionRequest",
+      session_id: "s1",
+      tool_name: "Bash",
+      tool_input: { command: "ls" },
+    }, mockResolve);
+
+    assert.strictEqual(Object.prototype.hasOwnProperty.call(body, "transcript_unavailable"), false);
   });
 
   it("does not classify PermissionRequest payloads even when the transcript is subagent", () => {

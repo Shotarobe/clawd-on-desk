@@ -137,6 +137,24 @@ describe("Codex official /permission path", () => {
     assert.deepStrictEqual(updates, []);
   });
 
+  it("silently defers ephemeral Codex threads without a bubble", async () => {
+    const { handler, pendingPermissions, updates, shown } = startServer();
+    const res = await callPermission(handler, {
+      agent_id: "codex",
+      session_id: "codex:ephemeral",
+      tool_name: "mcp__codex_apps__llm_history__search",
+      tool_input: { query: "x" },
+      transcript_unavailable: true,
+      turn_id: "turn-1",
+    });
+
+    assert.strictEqual(res.statusCode, 204);
+    assert.strictEqual(res.body, "");
+    assert.strictEqual(pendingPermissions.length, 0);
+    assert.strictEqual(shown.length, 0);
+    assert.deepStrictEqual(updates, []);
+  });
+
   it("returns no-decision on DND instead of denying", async () => {
     const { handler, pendingPermissions } = startServer({ doNotDisturb: true });
 

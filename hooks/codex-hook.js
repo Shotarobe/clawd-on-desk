@@ -248,6 +248,11 @@ function buildPermissionBody(payload, resolve) {
   }
   if (typeof payload.transcript_path === "string" && payload.transcript_path) {
     body.transcript_path = payload.transcript_path;
+  } else if (payload.transcript_path === null) {
+    // Codex sends an explicit null for ephemeral threads (e.g. background
+    // helpers the Codex app starts alongside a visible thread). They have no
+    // user-facing conversation, so the server must not raise a bubble.
+    body.transcript_unavailable = true;
   }
   if (typeof payload.model === "string" && payload.model) body.model = payload.model;
 
